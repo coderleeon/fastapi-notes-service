@@ -1,0 +1,63 @@
+version: "3.9"
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  db:
+    image: postgres:15-alpine
+    container_name: notes_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: notesdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d notesdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Migrations (runs once, exits) ───────────────────────────────────────────
+  migrate:
+    build: .
+    container_name: notes_migrate
+    command: alembic upgrade head
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:password@db:5432/notesdb
+      SECRET_KEY: local-dev-secret-key-change-in-production-32chars
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ── API Application ─────────────────────────────────────────────────────────
+  api:
+    build: .
+    container_name: notes_api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:password@db:5432/notesdb
+      SECRET_KEY: local-dev-secret-key-change-in-production-32chars
+      DEBUG: "false"
+      ENVIRONMENT: development
+      ACCESS_TOKEN_EXPIRE_MINUTES: "60"
+      RATE_LIMIT_AUTH: "5/minute"
+      ALLOWED_ORIGINS: '["*"]'
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
